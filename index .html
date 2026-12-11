@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport"
+      content="width=device-width, initial-scale=1.0">
+
+<title>WaveChat</title>
+
+<style>
+    body {
+        margin: 0;
+        font-family: Arial, sans-serif;
+        background: #10131a;
+        color: white;
+        text-align: center;
+    }
+
+    .app {
+        max-width: 700px;
+        margin: auto;
+        padding: 20px;
+    }
+
+    h1 {
+        font-size: 34px;
+    }
+
+    .box {
+        background: #1b202b;
+        border-radius: 18px;
+        padding: 20px;
+        margin-top: 15px;
+    }
+
+    video {
+        width: 100%;
+        max-height: 350px;
+        background: black;
+        border-radius: 12px;
+    }
+
+    canvas {
+        width: 100%;
+        height: 180px;
+        background: black;
+        border-radius: 12px;
+        margin-top: 15px;
+    }
+
+    button,
+    input {
+        margin: 10px 5px;
+    }
+
+    button {
+        border: 0;
+        border-radius: 12px;
+        padding: 14px 20px;
+        font-size: 17px;
+        cursor: pointer;
+    }
+
+    #status {
+        font-size: 18px;
+        margin: 15px;
+    }
+
+    #chat {
+        background: #080a0f;
+        border-radius: 12px;
+        padding: 15px;
+        min-height: 80px;
+        text-align: left;
+        font-size: 18px;
+    }
+</style>
+</head>
+
+<body>
+
+<div class="app">
+
+    <h1>🌊 WaveChat</h1>
+
+    <div class="box">
+
+        <h2>1. Choose your waveform video</h2>
+
+        <input
+            id="videoFile"
+            type="file"
+            accept="video/*">
+
+        <video
+            id="video"
+            controls>
+        </video>
+
+    </div>
+
+    <div class="box">
+
+        <h2>2. Waveform scanner</h2>
+
+        <canvas
+            id="waveCanvas"
+            width="700"
+            height="180">
+        </canvas>
+
+        <button id="analyze">
+            🔍 Analyze Wave
+        </button>
+
+        <button id="play" disabled>
+            🔊 Play Reconstructed Sound
+        </button>
+
+        <a id="download"
+           style="display:none"
+           download="wavechat.wav">
+
+            Download reconstructed sound
+        </a>
+
+        <p id="status">
+            Waiting for video...
+        </p>
+
+    </div>
+
+    <div class="box">
+
+        <h2>💬 Chat</h2>
+
+        <div id="chat">
+            No speech detected yet.
+        </div>
+
+    </div>
+
+</div>
+
+<script>
+
+const video = document.getElementById("video");
+const fileInput = document.getElementById("videoFile");
+
+const canvas =
+    document.getElementById("waveCanvas");
+
+const ctx = canvas.getContext("2d");
+
+const analyzeButton =
+    document.getElementById("analyze");
+
+const playButton =
+    document.getElementById("play");
+
+const statusText =
+    document.getElementById("status");
+
+const chat =
+    document.getElementById("chat");
+
+const download =
+    document.getElementById("download");
+
+let audioBuffer = null;
+let audioURL = null;
+
+
+/* -------------------------------
+   SELECT VIDEO
+-------------------------------- */
+
+fileInput.addEventListener("change", () => {
+
+    const file = fileInput.files[0];
+
+    if (!file) return;
+
+    const url =
+        URL.createObjectURL(file);
+
+    video.src = url;
+
+    statusText.textContent =
+        "Video loaded. Ready to scan.";
+
+});
+
+
+/* -------------------------------
+   FIND WAVEFORM VALUE
+-------------------------------- */
+
+function findWaveValue(imageData) {
+
+    const width = imageData.width;
+    const height = imageData.height;
+
+    /*
+       We examine the center vertical line
+       of each frame.
+
+       Dark pixels are assumed to be the
+       waveform.
+    */
+
+    const x = Math.floor(width / 2);
+
+    let positions = [];
+
+    for (let y = 0; y < height; y++) {
+
+        const index =
+            (y * width + x) * 4;
+
+        const r = imageData.data[index];
+        const g = imageData.data[index + 1];
+        const b = imageData.data[index + 2];
+
+        const brightness =
+            (r + g + b) / 3;
+
+        if (brightness < 100) {
+            positions.push(y);
+        }
+    }
+
+    if (positions.length === 0) {
+        return 0;
+    }
+
+    let total = 0;
+
+    for (const y of positions) {
+        total += y;
+    }
+
+    const average =
+        total / positions.length;
+
+    const center =
+        height / 2;
+
+    return center - average;
+}
+
+
+/* -------------------------------
+   CREATE WAV FILE
+-------------------------------- */
+
+function createWav(samples, sampleRate) {
+
+    const buffer =
+        new ArrayBuffer(44 + samples.length * 2);
+
+    const view =
+        new DataView(buffer);
+
+    function writeString(offset, text) {
+
+        for (let i = 0; i < text.length; i++) {
+            view.setUint8(
+                offset + i,
+                text.charCodeAt(i)
+            );
+        }
+    }
+
+    function write16(offset, value) {
+        view.setUint16(
+            offset,
+            value,
+            true
+        );
+    }
+
+    function write32(offset, value) {
+        view.setUint32(
+            offset,
+            value,
+            true
+        );
+    }
+
+    writeString(0, "RIFF");
+
+    write32(
+        4,
+        36 + samples.length * 2
+    );
+
+    writeString(8, "WAVE");
+
+    writeString(12, "fmt ");
+
+    write32(16, 16);
+
+    write16(20, 1);
+
+    write16(22, 1);
+
+    write32(24, sampleRate);
+
+    write32(
+        28,
+        sampleRate * 2
+    );
+
+    write16(32, 2);
+
+    write16(34, 16);
+
+    writeString(36, "data");
+
+    write32(
+        40,
+        samples.length * 2
+    );
+
+    let offset = 44;
+
+    for (const sample of samples) {
+
+        const value =
+            Math.max(
+                -32768,
+                Math.min(32767, sample)
+            );
+
+        view.setInt16(
+            offset,
+            value,
+            true
+        );
+
+        offset += 2;
+    }
+
+    return new Blob(
+        [view],
+        { type: "audio/wav" }
+    );
+}
+
+
+/* -------------------------------
+   ANALYZE VIDEO
+-------------------------------- */
+
+async function analyzeVideo() {
+
+    if (!video.src) {
+        alert("Please choose a video first.");
+        return;
+    }
+
+    analyzeButton.disabled = true;
+
+    statusText.textContent =
+        "🔍 Scanning waveform...";
+
+    const width = 700;
+    const height = 180;
+
+    canvas.width = width;
+    canvas.height = height;
+
+    const hiddenCanvas =
+        document.createElement("canvas");
+
+    hiddenCanvas.width = width;
+    hiddenCanvas.height = height;
+
+    const hiddenCtx =
+        hiddenCanvas.getContext("2d");
+
+    const duration = video.duration;
+
+    if (!isFinite(duration) || duration <= 0) {
+
+        statusText.textContent =
+            "❌ Could not read video.";
+
+        analyzeButton.disabled = false;
+        return;
+    }
+
+    /*
+       Approximately 8,000 samples per second.
+       More samples give better reconstruction,
+       but require more processing.
+    */
+
+    const sampleRate = 8000;
+
+    const numberOfSamples =
+        Math.floor(duration * sampleRate);
+
+    const samples =
+        new Float32Array(numberOfSamples);
+
+    for (let i = 0; i < numberOfSamples; i++) {
+
+        const time =
+            i / sampleRate;
+
+        video.currentTime = time;
+
+        await new Promise(resolve => {
+
+            const wait = () => {
+                resolve();
+            };
+
+            video.addEventListener(
+                "seeked",
+                wait,
+                { once: true }
+            );
+        });
+
+        hiddenCtx.drawImage(
+            video,
+            0,
+            0,
+            width,
+            height
+        );
+
+        const frame =
+            hiddenCtx.getImageData(
+                0,
+                0,
+                width,
+                height
+            );
+
+        samples[i] =
+            findWaveValue(frame);
+    }
+
+
+    /* Normalize signal */
+
+    let maximum = 0;
+
+    for (const value of samples) {
+
+        const absolute =
+            Math.abs(value);
+
+        if (absolute > maximum) {
+            maximum = absolute;
+        }
+    }
+
+    if (maximum === 0) {
+
+        statusText.textContent =
+            "❌ No waveform detected.";
+
+        analyzeButton.disabled = false;
+        return;
+    }
+
+
+    const pcm =
+        new Int16Array(samples.length);
+
+    for (let i = 0; i < samples.length; i++) {
+
+        pcm[i] =
+            samples[i] /
+            maximum *
+            30000;
+    }
+
+
+    /* Create WAV */
+
+    const wav =
+        createWav(
+            pcm,
+            sampleRate
+        );
+
+    audioURL =
+        URL.createObjectURL(wav);
+
+    download.href = audioURL;
+
+    download.style.display =
+        "inline-block";
+
+    download.textContent =
+        "⬇️ Download reconstructed WAV";
+
+    playButton.disabled = false;
+
+
+    /* Draw extracted waveform */
+
+    ctx.clearRect(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+    );
+
+    ctx.beginPath();
+
+    for (let x = 0; x < width; x++) {
+
+        const index =
+            Math.floor(
+                x /
+                width *
+                samples.length
+            );
+
+        const y =
+            height / 2 -
+            (
+                samples[index] /
+                maximum *
+                height / 2
+            );
+
+        if (x === 0) {
+            ctx.moveTo(x, y);
+        } else {
+            ctx.lineTo(x, y);
+        }
+    }
+
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+
+    statusText.textContent =
+        "✅ Waveform analyzed!";
+
+    analyzeButton.disabled = false;
+}
+
+
+/* -------------------------------
+   PLAY RECONSTRUCTED SOUND
+-------------------------------- */
+
+playButton.addEventListener(
+    "click",
+    () => {
+
+        if (!audioURL) return;
+
+        const audio =
+            new Audio(audioURL);
+
+        audio.play();
+
+        statusText.textContent =
+            "🔊 Playing reconstructed sound...";
+    }
+);
+
+
+analyzeButton.addEventListener(
+    "click",
+    analyzeVideo
+);
+
+</script>
+
+</body>
+  </html>
